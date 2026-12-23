@@ -131,3 +131,39 @@ values ('images', 'images', true, 3145728, array['image/webp','image/jpeg','imag
 
 create policy "envio de imagens" on storage.objects
   for insert to anon with check (bucket_id = 'images');
+
+-- Migração "times_e_bola"
+alter table public.tokens
+  add column team smallint not null default 0,
+  add column num int,
+  add column ball boolean not null default false;
+
+create or replace function public.save_token(p_code text, p_token jsonb, p_key uuid default null) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare v_gm boolean; t public.tokens; v_id uuid := (p_token->>'id')::uuid;
+begin
+  select coalesce(gm_key = p_key, false) into v_gm from public.rooms where code = p_code;
+  if not found then raise exception 'mesa não encontrada'; end if;
+  if v_id is null then
+    if (select count(*) from public.tokens where room = p_code) >= 200 then
+      raise exception 'limite de tokens atingido';
+    end if;
+    t.id := gen_random_uuid(); t.room := p_code; t.name := ''; t.color := '#e0a045';
+    t.x := 0; t.y := 0; t.size := 1; t.hidden := false; t.created_at := now();
+    t.team := 0; t.ball := false;
+  else
+    select * into t from public.tokens where id = v_id and room = p_code for update;
+    if not found or (t.hidden and not v_gm) then raise exception 'token indisponível'; end if;
+  end if;
+  t := jsonb_populate_record(t, p_token - array['id','room','created_at','hidden']);
+  t.name := left(t.name, 40); t.color := left(t.color, 9); t.img := left(t.img, 300);
+  if v_id is null then
+    insert into public.tokens values (t.*);
+  else
+    update public.tokens set name = t.name, color = t.color, img = t.img, x = t.x, y = t.y,
+      size = t.size, init = t.init, team = t.team, num = t.num, ball = t.ball
+    where id = v_id;
+  end if;
+  return t.id;
+end $$;
+

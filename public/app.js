@@ -9,10 +9,12 @@ const store = {
 };
 
 let code, key, channel, state, tool = 'move';
+const M = 20; // pixels por metro no campo desenhado
+const DEFAULTS = { teams: ['Time A', 'Time B'], colors: ['#3d7bd9', '#d9533f'], score: [0, 0], field: [105, 68] };
 const view = { x: 0, y: 0, z: 1 };
 const images = new Map();
 const pointers = new Map();
-let gesture = null, ruler = null, draft = null, pings = [], editing = null, lastTap = {};
+let gesture = null, ruler = null, pings = [], editing = null, lastTap = {};
 
 function toast(msg) {
   const t = $('#toast');
@@ -68,6 +70,7 @@ async function refresh() {
         const t = data.tokens.find((t) => t.id === gesture.token.id);
         if (t) gesture.token = Object.assign(t, { x: gesture.token.x, y: gesture.token.y });
       }
+      data.scene = { ...DEFAULTS, ...data.scene };
       state = data;
       render();
       if (first) fit();
@@ -121,7 +124,6 @@ async function enter() {
 /* ---------- desenho ---------- */
 const canvas = $('#board');
 const ctx = canvas.getContext('2d');
-const fogLayer = document.createElement('canvas');
 
 function image(url) {
   if (!url) return null;
@@ -137,8 +139,12 @@ function image(url) {
 
 function mapSize() {
   const img = image(state.scene.map);
-  return img ? [img.naturalWidth, img.naturalHeight] : [2100, 1400];
+  if (img) return [img.naturalWidth, img.naturalHeight];
+  return state.scene.field.map((m) => m * M);
 }
+
+// 1 quadrado = 1 m
+const cell = () => state.scene.map ? { g: state.scene.grid, ox: state.scene.ox, oy: state.scene.oy } : { g: M, ox: 0, oy: 0 };
 
 let queued = false;
 function draw() {
@@ -153,10 +159,10 @@ function paint() {
   const dpr = devicePixelRatio || 1;
   const w = innerWidth, h = innerHeight;
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-    canvas.width = fogLayer.width = Math.round(w * dpr);
-    canvas.height = fogLayer.height = Math.round(h * dpr);
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
   }
-  const s = state.scene, [mw, mh] = mapSize(), g = s.grid;
+  const s = state.scene, [mw, mh] = mapSize(), { g, ox, oy } = cell();
   const world = (c) => c.setTransform(dpr * view.z, 0, 0, dpr * view.z, dpr * view.x, dpr * view.y);
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -164,32 +170,25 @@ function paint() {
   world(ctx);
   const map = image(s.map);
   if (map) ctx.drawImage(map, 0, 0);
-  else { ctx.fillStyle = '#2a241e'; ctx.fillRect(0, 0, mw, mh); }
+  else drawField(mw, mh);
 
   if (s.showGrid && g * view.z > 6) {
     ctx.beginPath();
-    for (let x = ((s.ox % g) + g) % g; x <= mw; x += g) { ctx.moveTo(x, 0); ctx.lineTo(x, mh); }
-    for (let y = ((s.oy % g) + g) % g; y <= mh; y += g) { ctx.moveTo(0, y); ctx.lineTo(mw, y); }
+    for (let x = ((ox % g) + g) % g; x <= mw; x += g) { ctx.moveTo(x, 0); ctx.lineTo(x, mh); }
+    for (let y = ((oy % g) + g) % g; y <= mh; y += g) { ctx.moveTo(0, y); ctx.lineTo(mw, y); }
     ctx.strokeStyle = 'rgba(255,255,255,.22)';
     ctx.lineWidth = 1 / view.z;
     ctx.stroke();
   }
 
-  // o mestre vê os tokens por cima da névoa; os jogadores, por baixo
-  if (state.gm) { drawFog(world, mw, mh); world(ctx); }
-  for (const t of state.tokens) drawToken(t, g);
-  if (!state.gm) { drawFog(world, mw, mh); world(ctx); }
+  for (const t of state.tokens) if (!t.ball) drawToken(t, g);
+  for (const t of state.tokens) if (t.ball) drawToken(t, g); // bola sempre por cima
 
-  if (draft) {
-    const r = rect(draft);
-    ctx.strokeStyle = '#e0a045'; ctx.lineWidth = 2 / view.z;
-    ctx.strokeRect(r.x, r.y, r.w, r.h);
-  }
   if (ruler) {
     ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = 3 / view.z;
     ctx.beginPath(); ctx.moveTo(ruler.a.x, ruler.a.y); ctx.lineTo(ruler.b.x, ruler.b.y); ctx.stroke();
     const squares = Math.max(Math.abs(ruler.b.x - ruler.a.x), Math.abs(ruler.b.y - ruler.a.y)) / g;
-    label(`${Math.round(squares)} q · ${(Math.round(squares) * 1.5).toLocaleString('pt-BR')} m`, ruler.b.x, ruler.b.y - 18 / view.z);
+    label(`${Math.round(squares)} q · ${Math.round(squares)} m`, ruler.b.x, ruler.b.y - 18 / view.z);
   }
   const now = performance.now();
   pings = pings.filter((p) => now - p.t < 1500);
@@ -201,25 +200,25 @@ function paint() {
   if (pings.length) draw();
 }
 
-function drawFog(world, mw, mh) {
-  const s = state.scene;
-  if (!s.fog) return;
-  const f = fogLayer.getContext('2d');
-  f.setTransform(1, 0, 0, 1, 0, 0);
-  f.clearRect(0, 0, fogLayer.width, fogLayer.height);
-  world(f);
-  f.fillStyle = '#0b0908';
-  f.globalCompositeOperation = 'source-over';
-  f.fillRect(0, 0, mw, mh);
-  for (const r of s.shapes) {
-    f.globalCompositeOperation = r.hide ? 'source-over' : 'destination-out';
-    f.fillRect(r.x, r.y, r.w, r.h);
+function drawField(w, h) {
+  for (let i = 0; i < 14; i++) {
+    ctx.fillStyle = i % 2 ? '#2f6b35' : '#33743a';
+    ctx.fillRect((w * i) / 14, 0, w / 14 + 1, h);
   }
-  f.globalCompositeOperation = 'source-over';
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.globalAlpha = state.gm ? 0.55 : 1;
-  ctx.drawImage(fogLayer, 0, 0);
-  ctx.globalAlpha = 1;
+  // medidas oficiais em metros, encolhidas se o campo for menor
+  const k = Math.min(1, w / M / 105, h / M / 68) * M;
+  ctx.strokeStyle = '#ffffffcc';
+  ctx.lineWidth = Math.max(0.15 * M, 1.5 / view.z);
+  ctx.strokeRect(0, 0, w, h);
+  ctx.beginPath(); ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h); ctx.stroke();
+  ctx.beginPath(); ctx.arc(w / 2, h / 2, 9.15 * k, 0, 7); ctx.stroke();
+  for (const [x, d] of [[0, 1], [w, -1]]) {
+    const box = (depth, width) => ctx.strokeRect(x, h / 2 - (width * k) / 2, d * depth * k, width * k);
+    box(16.5, 40.32);
+    box(5.5, 18.32);
+    ctx.strokeRect(x, h / 2 - 3.66 * k, -d * 2 * k, 7.32 * k); // gol
+    ctx.beginPath(); ctx.arc(x + d * 11 * k, h / 2, 0.25 * k, 0, 7); ctx.stroke();
+  }
 }
 
 function label(text, x, y) {
@@ -233,12 +232,15 @@ function label(text, x, y) {
   ctx.fillText(text, x, y);
 }
 
+// raio desenhado: nunca menor que um dedo consiga acertar, mesmo com o campo inteiro na tela
+const radius = (t, g) => Math.max(t.ball ? g * 0.35 : g * 0.7, (t.ball ? 5 : 9) / view.z);
+
 function drawToken(t, g) {
-  const r = (t.size * g) / 2;
-  ctx.globalAlpha = t.hidden ? 0.45 : 1;
+  const r = radius(t, g);
+  const color = t.ball ? '#fff' : state.scene.colors[t.team];
   ctx.save();
-  ctx.beginPath(); ctx.arc(t.x, t.y, r * 0.92, 0, 7);
-  ctx.fillStyle = t.color; ctx.fill();
+  ctx.beginPath(); ctx.arc(t.x, t.y, r, 0, 7);
+  ctx.fillStyle = color; ctx.fill();
   const img = image(t.img);
   if (img) {
     ctx.clip();
@@ -247,19 +249,16 @@ function drawToken(t, g) {
       t.x - r, t.y - r, r * 2, r * 2);
   }
   ctx.restore();
-  ctx.beginPath(); ctx.arc(t.x, t.y, r * 0.92, 0, 7);
-  ctx.strokeStyle = t.color; ctx.lineWidth = r * 0.12; ctx.stroke();
-  if (!img) {
-    ctx.fillStyle = '#1b1408'; ctx.font = `700 ${r * 0.9}px system-ui`;
+  ctx.beginPath(); ctx.arc(t.x, t.y, r, 0, 7);
+  ctx.strokeStyle = t.ball ? '#111' : img ? color : '#fff'; ctx.lineWidth = r * 0.15; ctx.stroke();
+  if (t.ball) {
+    ctx.beginPath(); ctx.arc(t.x, t.y, r * 0.35, 0, 7); ctx.fillStyle = '#111'; ctx.fill();
+  } else if (!img) {
+    ctx.fillStyle = '#fff'; ctx.font = `700 ${r}px system-ui`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText((t.name || '?').slice(0, 2).toUpperCase(), t.x, t.y);
-  }
-  if (t.hp != null && t.hp_max > 0) {
-    ctx.fillStyle = '#000b'; ctx.fillRect(t.x - r, t.y - r - 8, r * 2, 7);
-    ctx.fillStyle = '#d9533f'; ctx.fillRect(t.x - r, t.y - r - 8, r * 2 * Math.max(0, Math.min(1, t.hp / t.hp_max)), 7);
+    ctx.fillText(t.num ?? t.name.slice(0, 2).toUpperCase(), t.x, t.y);
   }
   if (t.name) label(t.name, t.x, t.y + r + 10 / view.z);
-  ctx.globalAlpha = 1;
 }
 
 /* ---------- câmera ---------- */
@@ -281,18 +280,16 @@ function zoomAt(px, py, factor) {
 }
 
 const toWorld = (e) => ({ x: (e.clientX - view.x) / view.z, y: (e.clientY - view.y) / view.z });
-const rect = ({ a, b }) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
-const covered = (p) => state.scene.fog &&
-  (state.scene.shapes.findLast((r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h)?.hide ?? true);
-const tokenAt = (p) => state.tokens.findLast((t) =>
-  Math.hypot(t.x - p.x, t.y - p.y) <= (t.size * state.scene.grid) / 2 && (state.gm || !covered(t)));
+const tokenAt = (p) => {
+  const { g } = cell();
+  const hit = (t) => Math.hypot(t.x - p.x, t.y - p.y) <= radius(t, g);
+  return state.tokens.findLast((t) => t.ball && hit(t)) ?? state.tokens.findLast(hit);
+};
 
-function snap(v, offset, size) {
-  const g = state.scene.grid;
-  const half = size % 2 === 0 ? 0 : g / 2; // tamanhos pares se encaixam nos cruzamentos
-  const step = size < 1 ? g / 2 : g;
-  const base = offset + (size < 1 ? g / 4 : half);
-  return Math.round((v - base) / step) * step + base;
+// encaixa no centro do quadrado
+function snap(v, offset) {
+  const { g } = cell();
+  return Math.round((v - offset - g / 2) / g) * g + offset + g / 2;
 }
 
 function addPing(p) { pings.push({ ...p, t: performance.now() }); draw(); }
@@ -302,13 +299,12 @@ canvas.onpointerdown = (e) => {
   if (!state) return;
   canvas.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (pointers.size === 2) { gesture = { pinch: true }; ruler = draft = null; return draw(); }
+  if (pointers.size === 2) { gesture = { pinch: true }; ruler = null; return draw(); }
   if (pointers.size > 2) return;
   const p = toWorld(e);
   if (e.button === 1 || e.button === 2) gesture = { pan: true };
   else if (tool === 'ruler') { ruler = { a: p, b: p }; gesture = { ruler: true }; }
   else if (tool === 'ping') { addPing(p); send('ping', p); gesture = null; }
-  else if (tool === 'reveal' || tool === 'hide') { draft = { a: p, b: p }; gesture = { fog: true }; }
   else {
     const t = tokenAt(p);
     gesture = t ? { token: t, dx: t.x - p.x, dy: t.y - p.y, sx: e.clientX, sy: e.clientY, moved: false, sent: 0 } : { pan: true };
@@ -329,13 +325,12 @@ canvas.onpointermove = (e) => {
   } else if (gesture?.pan) {
     view.x += cur.x - prev.x; view.y += cur.y - prev.y;
   } else if (gesture?.ruler) ruler.b = toWorld(e);
-  else if (gesture?.fog) draft.b = toWorld(e);
   else if (gesture?.token) {
     if (!gesture.moved && Math.hypot(cur.x - gesture.sx, cur.y - gesture.sy) < 5) return;
     gesture.moved = true;
     const p = toWorld(e), t = gesture.token;
     t.x = p.x + gesture.dx; t.y = p.y + gesture.dy;
-    if (!t.hidden && performance.now() - gesture.sent > 80) {
+    if (performance.now() - gesture.sent > 80) {
       gesture.sent = performance.now();
       send('drag', { id: t.id, x: t.x, y: t.y });
     }
@@ -349,21 +344,13 @@ canvas.onpointerup = canvas.onpointercancel = async (e) => {
   if (pointers.size) return;
   const g = gesture;
   gesture = null; ruler = null;
-  if (g?.fog) {
-    const r = rect(draft);
-    draft = null;
-    if (r.w > 4 && r.h > 4) {
-      const shape = Object.fromEntries(Object.entries(r).map(([k, v]) => [k, Math.round(v)]));
-      if (tool === 'hide') shape.hide = true;
-      await saveScene({ fog: true, shapes: [...state.scene.shapes, shape] });
-    }
-  } else if (g?.token) {
+  if (g?.token) {
     const t = g.token;
     if (g.moved) {
-      if (!e.altKey) { t.x = snap(t.x, state.scene.ox, t.size); t.y = snap(t.y, state.scene.oy, t.size); }
-      if (!t.hidden) send('drag', { id: t.id, x: t.x, y: t.y });
+      if (!e.altKey) { const { ox, oy } = cell(); t.x = snap(t.x, ox); t.y = snap(t.y, oy); }
+      send('drag', { id: t.id, x: t.x, y: t.y });
       await saveToken({ id: t.id, x: t.x, y: t.y }).catch(refresh);
-    } else if (lastTap.id === t.id && performance.now() - lastTap.t < 400) openEditor(t);
+    } else if (!t.ball && lastTap.id === t.id && performance.now() - lastTap.t < 400) openEditor(t);
     else lastTap = { id: t.id, t: performance.now() };
   }
   draw();
@@ -398,7 +385,15 @@ function render() {
   const s = state.scene;
   for (const id of ['grid', 'ox', 'oy']) if (document.activeElement !== $('#' + id)) $('#' + id).value = s[id];
   $('#showGrid').checked = s.showGrid;
-  $('#fog').checked = s.fog;
+  $('#mapOpts').hidden = !s.map;
+  const fill = (id, v) => { if (document.activeElement !== $(id)) $(id).value = v; };
+  fill('#teamA', s.teams[0]); fill('#teamB', s.teams[1]);
+  fill('#colorA', s.colors[0]); fill('#colorB', s.colors[1]);
+  fill('#fw', s.field[0]); fill('#fh', s.field[1]);
+  $('#nameA').textContent = s.teams[0]; $('#nameB').textContent = s.teams[1];
+  $('#nameA').style.color = s.colors[0]; $('#nameB').style.color = s.colors[1];
+  $('#points').textContent = `${s.score[0]} × ${s.score[1]}`;
+  for (const o of form.elements.team.options) o.textContent = s.teams[o.value];
 
   $('#log').replaceChildren(...state.rolls.toReversed().map((r) => {
     const li = document.createElement('li');
@@ -410,11 +405,11 @@ function render() {
     return li;
   }));
 
-  const order = state.tokens.filter((t) => t.init != null && (state.gm || !covered(t))).sort((a, b) => b.init - a.init);
+  const order = state.tokens.filter((t) => t.init != null).sort((a, b) => b.init - a.init);
   $('#order').replaceChildren(...order.map((t) => {
     const li = document.createElement('li');
     const name = document.createElement('span');
-    name.textContent = t.name || 'Sem nome';
+    name.textContent = t.name || `${state.scene.teams[t.team]} #${t.num ?? '?'}`;
     const value = document.createElement('b');
     value.textContent = t.init;
     li.append(name, value);
@@ -427,9 +422,8 @@ const form = $('#editor form');
 function openEditor(t) {
   editing = t ?? null;
   form.reset();
-  const v = t ?? { name: '', color: '#e0a045', size: 1 };
-  for (const f of ['name', 'color', 'size', 'hp', 'hp_max', 'init']) form.elements[f].value = v[f] ?? '';
-  form.elements.hidden.checked = !!v.hidden;
+  const v = t ?? { name: '', team: 0 };
+  for (const f of ['name', 'num', 'team', 'init']) form.elements[f].value = v[f] ?? '';
   form.querySelector('[value=delete]').hidden = !t;
   $('#editor').returnValue = '';
   $('#editor').showModal();
@@ -443,15 +437,13 @@ $('#editor').onclose = async () => {
   }
   if (action !== 'save') return;
   const num = (el) => (el.value === '' ? null : Math.round(+el.value));
-  const token = { name: f.name.value.trim(), color: f.color.value, size: +f.size.value,
-    hp: num(f.hp), hp_max: num(f.hp_max), init: num(f.init) };
-  if (state.gm) token.hidden = f.hidden.checked;
+  const token = { name: f.name.value.trim(), num: num(f.num), team: +f.team.value, init: num(f.init) };
   if (f.file.files[0]) token.img = await upload(f.file.files[0], 256);
   if (editing) token.id = editing.id;
   else {
     const p = toWorld({ clientX: innerWidth / 2, clientY: innerHeight / 2 });
-    token.x = snap(p.x, state.scene.ox, token.size);
-    token.y = snap(p.y, state.scene.oy, token.size);
+    token.x = snap(p.x, cell().ox);
+    token.y = snap(p.y, cell().oy);
   }
   await saveToken(token);
 };
@@ -488,19 +480,63 @@ $('#fit').onclick = fit;
 $('#invite').onclick = () => copy(`${location.origin}${location.pathname}#${code}`);
 $('#gmLink').onclick = () => copy(`${location.origin}${location.pathname}#${code}.${key}`);
 $('#showGrid').onchange = (e) => saveScene({ showGrid: e.target.checked });
-$('#fog').onchange = (e) => saveScene({ fog: e.target.checked });
 $('#grid').onchange = (e) => saveScene({ grid: Math.max(10, Math.min(500, +e.target.value || 70)) });
 $('#ox').onchange = (e) => saveScene({ ox: +e.target.value || 0 });
 $('#oy').onchange = (e) => saveScene({ oy: +e.target.value || 0 });
-$('#undoFog').onclick = () => saveScene({ shapes: state.scene.shapes.slice(0, -1) });
-$('#clearFog').onclick = () => confirm('Cobrir o mapa inteiro de novo?') && saveScene({ shapes: [] });
+for (const b of document.querySelectorAll('[data-goal]')) {
+  b.onclick = () => {
+    const [team, n] = b.dataset.goal.split(',').map(Number);
+    saveScene({ score: state.scene.score.map((v, i) => (i === team ? Math.max(0, v + n) : v)) });
+  };
+}
+$('#resetScore').onclick = () => confirm('Zerar o placar?') && saveScene({ score: [0, 0] });
+for (const id of ['#teamA', '#teamB', '#colorA', '#colorB']) {
+  $(id).onchange = () => saveScene({
+    teams: [$('#teamA').value.trim() || 'Time A', $('#teamB').value.trim() || 'Time B'],
+    colors: [$('#colorA').value, $('#colorB').value],
+  });
+}
+for (const id of ['#fw', '#fh']) {
+  $(id).onchange = async () => {
+    const clamp = (v, min, max, d) => Math.max(min, Math.min(max, Math.round(+v) || d));
+    await saveScene({ field: [clamp($('#fw').value, 10, 150, 105), clamp($('#fh').value, 10, 100, 68)] });
+    fit();
+  };
+}
+$('#useField').onclick = async () => { await saveScene({ map: null }); fit(); };
+
+// formação 4-4-2 do time da esquerda, em fração do campo; times menores usam os primeiros
+const FORMATION = [[.04, .5], [.18, .38], [.18, .62], [.32, .5], [.18, .14], [.18, .86],
+  [.32, .25], [.32, .75], [.44, .4], [.44, .6], [.32, .9]];
+$('#lineup').onclick = async (e) => {
+  if (state.tokens.length && !confirm('Isso apaga os jogadores atuais e monta os times de novo. Continuar?')) return;
+  const button = e.target;
+  button.disabled = true;
+  try {
+    const n = Math.max(1, Math.min(11, Math.round(+$('#perTeam').value) || 11));
+    const [w, h] = mapSize(), { ox, oy } = cell();
+    for (const t of state.tokens) await rpc('delete_token', { p_code: code, p_id: t.id, p_key: key });
+    const add = (token, fx, fy) => rpc('save_token', { p_code: code, p_key: key,
+      p_token: { ...token, x: snap(fx * w, ox), y: snap(fy * h, oy) } });
+    for (const team of [0, 1]) {
+      for (let i = 0; i < n; i++) {
+        const [fx, fy] = FORMATION[i];
+        await add({ team, num: i + 1 }, team ? 1 - fx : fx, fy);
+      }
+    }
+    await add({ ball: true }, .5, .5);
+  } finally {
+    button.disabled = false;
+    await changed();
+  }
+};
 $('#mapFile').onchange = async (e) => {
   const file = e.target.files[0];
   if (!file) return;
   toast('Enviando mapa…');
   const map = await upload(file, 3000);
   e.target.value = '';
-  await saveScene({ map, shapes: [] });
+  await saveScene({ map });
   toast('Mapa enviado');
 };
 
