@@ -137,14 +137,8 @@ function image(url) {
   return img.complete && img.naturalWidth ? img : null;
 }
 
-function mapSize() {
-  const img = image(state.scene.map);
-  if (img) return [img.naturalWidth, img.naturalHeight];
-  return state.scene.field.map((m) => m * M);
-}
-
-// 1 quadrado = 1 m
-const cell = () => state.scene.map ? { g: state.scene.grid, ox: state.scene.ox, oy: state.scene.oy } : { g: M, ox: 0, oy: 0 };
+// o mapa (imagem ou campo desenhado) sempre ocupa o tamanho informado em metros
+const mapSize = () => state.scene.field.map((m) => m * M);
 
 let queued = false;
 function draw() {
@@ -162,20 +156,20 @@ function paint() {
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
   }
-  const s = state.scene, [mw, mh] = mapSize(), { g, ox, oy } = cell();
+  const s = state.scene, [mw, mh] = mapSize(), g = M; // 1 quadrado = 1 m
   const world = (c) => c.setTransform(dpr * view.z, 0, 0, dpr * view.z, dpr * view.x, dpr * view.y);
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   world(ctx);
   const map = image(s.map);
-  if (map) ctx.drawImage(map, 0, 0);
+  if (map) ctx.drawImage(map, 0, 0, mw, mh);
   else drawField(mw, mh);
 
   if (s.showGrid && g * view.z > 6) {
     ctx.beginPath();
-    for (let x = ((ox % g) + g) % g; x <= mw; x += g) { ctx.moveTo(x, 0); ctx.lineTo(x, mh); }
-    for (let y = ((oy % g) + g) % g; y <= mh; y += g) { ctx.moveTo(0, y); ctx.lineTo(mw, y); }
+    for (let x = 0; x <= mw; x += g) { ctx.moveTo(x, 0); ctx.lineTo(x, mh); }
+    for (let y = 0; y <= mh; y += g) { ctx.moveTo(0, y); ctx.lineTo(mw, y); }
     ctx.strokeStyle = 'rgba(255,255,255,.22)';
     ctx.lineWidth = 1 / view.z;
     ctx.stroke();
@@ -281,16 +275,12 @@ function zoomAt(px, py, factor) {
 
 const toWorld = (e) => ({ x: (e.clientX - view.x) / view.z, y: (e.clientY - view.y) / view.z });
 const tokenAt = (p) => {
-  const { g } = cell();
-  const hit = (t) => Math.hypot(t.x - p.x, t.y - p.y) <= radius(t, g);
+  const hit = (t) => Math.hypot(t.x - p.x, t.y - p.y) <= radius(t, M);
   return state.tokens.findLast((t) => t.ball && hit(t)) ?? state.tokens.findLast(hit);
 };
 
 // encaixa no centro do quadrado
-function snap(v, offset) {
-  const { g } = cell();
-  return Math.round((v - offset - g / 2) / g) * g + offset + g / 2;
-}
+const snap = (v) => Math.floor(v / M) * M + M / 2;
 
 function addPing(p) { pings.push({ ...p, t: performance.now() }); draw(); }
 
@@ -347,7 +337,7 @@ canvas.onpointerup = canvas.onpointercancel = async (e) => {
   if (g?.token) {
     const t = g.token;
     if (g.moved) {
-      if (!e.altKey) { const { ox, oy } = cell(); t.x = snap(t.x, ox); t.y = snap(t.y, oy); }
+      if (!e.altKey) { t.x = snap(t.x); t.y = snap(t.y); }
       send('drag', { id: t.id, x: t.x, y: t.y });
       await saveToken({ id: t.id, x: t.x, y: t.y }).catch(refresh);
     } else if (!t.ball && lastTap.id === t.id && performance.now() - lastTap.t < 400) openEditor(t);
@@ -383,9 +373,7 @@ function render() {
   document.body.classList.toggle('is-gm', state.gm);
   $('#title').textContent = state.name;
   const s = state.scene;
-  for (const id of ['grid', 'ox', 'oy']) if (document.activeElement !== $('#' + id)) $('#' + id).value = s[id];
-  $('#showGrid').checked = s.showGrid;
-  $('#mapOpts').hidden = !s.map;
+    $('#showGrid').checked = s.showGrid;
   const fill = (id, v) => { if (document.activeElement !== $(id)) $(id).value = v; };
   fill('#teamA', s.teams[0]); fill('#teamB', s.teams[1]);
   fill('#colorA', s.colors[0]); fill('#colorB', s.colors[1]);
@@ -442,8 +430,8 @@ $('#editor').onclose = async () => {
   if (editing) token.id = editing.id;
   else {
     const p = toWorld({ clientX: innerWidth / 2, clientY: innerHeight / 2 });
-    token.x = snap(p.x, cell().ox);
-    token.y = snap(p.y, cell().oy);
+    token.x = snap(p.x);
+    token.y = snap(p.y);
   }
   await saveToken(token);
 };
@@ -480,9 +468,6 @@ $('#fit').onclick = fit;
 $('#invite').onclick = () => copy(`${location.origin}${location.pathname}#${code}`);
 $('#gmLink').onclick = () => copy(`${location.origin}${location.pathname}#${code}.${key}`);
 $('#showGrid').onchange = (e) => saveScene({ showGrid: e.target.checked });
-$('#grid').onchange = (e) => saveScene({ grid: Math.max(10, Math.min(500, +e.target.value || 70)) });
-$('#ox').onchange = (e) => saveScene({ ox: +e.target.value || 0 });
-$('#oy').onchange = (e) => saveScene({ oy: +e.target.value || 0 });
 for (const b of document.querySelectorAll('[data-goal]')) {
   b.onclick = () => {
     const [team, n] = b.dataset.goal.split(',').map(Number);
@@ -499,7 +484,7 @@ for (const id of ['#teamA', '#teamB', '#colorA', '#colorB']) {
 for (const id of ['#fw', '#fh']) {
   $(id).onchange = async () => {
     const clamp = (v, min, max, d) => Math.max(min, Math.min(max, Math.round(+v) || d));
-    await saveScene({ field: [clamp($('#fw').value, 10, 150, 105), clamp($('#fh').value, 10, 100, 68)] });
+    await saveScene({ field: [clamp($('#fw').value, 5, 200, 105), clamp($('#fh').value, 5, 200, 68)] });
     fit();
   };
 }
@@ -514,13 +499,14 @@ $('#lineup').onclick = async (e) => {
   button.disabled = true;
   try {
     const n = Math.max(1, Math.min(11, Math.round(+$('#perTeam').value) || 11));
-    const [w, h] = mapSize(), { ox, oy } = cell();
+    const [w, h] = mapSize();
     for (const t of state.tokens) await rpc('delete_token', { p_code: code, p_id: t.id, p_key: key });
     const add = (token, fx, fy) => rpc('save_token', { p_code: code, p_key: key,
-      p_token: { ...token, x: snap(fx * w, ox), y: snap(fy * h, oy) } });
+      p_token: { ...token, x: snap(fx * w), y: snap(fy * h) } });
     for (const team of [0, 1]) {
       for (let i = 0; i < n; i++) {
-        const [fx, fy] = FORMATION[i];
+        // times pequenos (2x2, 3x3, 4x4) ficam lado a lado, sem goleiro fixo
+        const [fx, fy] = n <= 4 ? [.25, (i + 1) / (n + 1)] : FORMATION[i];
         await add({ team, num: i + 1 }, team ? 1 - fx : fx, fy);
       }
     }

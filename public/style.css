@@ -46,5 +46,4 @@ dialog form { display:flex; flex-direction:column; gap:10px; }
 #score b { font-size:20px; }
 .panel { top:96px; max-height:calc(100dvh - 160px); }
 .panel > * { flex-shrink:0; }
-#mapOpts { display:flex; flex-direction:column; gap:10px; }
 .row input[type=color] { flex:0 0 56px; align-self:flex-end; }
