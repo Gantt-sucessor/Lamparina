@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lamparina · mesa de RPG</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='10' fill='%23e0a045'/></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="home" hidden>
+  <h1>Lamparina</h1>
+  <p>Mesa de RPG leve para jogar com os amigos.</p>
+  <form id="newRoom">
+    <input id="roomName" placeholder="Nome da mesa" maxlength="40">
+    <button>Criar mesa (serei o mestre)</button>
+  </form>
+  <div id="recent"></div>
+  <p class="hint">Para entrar na mesa de alguém, abra o link que a pessoa mandar.</p>
+</main>
+
+<div id="table" hidden>
+  <canvas id="board"></canvas>
+
+  <header>
+    <strong id="title"></strong>
+    <span id="online"></span>
+    <button data-panel="dice">Dados</button>
+    <button data-panel="init">Iniciativa</button>
+    <button data-panel="gm" class="gm">Mestre</button>
+    <button id="invite">Convidar</button>
+  </header>
+
+  <nav id="tools">
+    <button data-tool="move" class="on">Mover</button>
+    <button data-tool="ruler">Régua</button>
+    <button data-tool="ping">Apontar</button>
+    <button data-tool="reveal" class="gm">Revelar</button>
+    <button data-tool="hide" class="gm">Cobrir</button>
+    <button id="addToken">+ Token</button>
+    <button id="fit">Centralizar</button>
+  </nav>
+
+  <aside id="dice" class="panel" hidden>
+    <input id="who" placeholder="Seu nome" maxlength="30">
+    <div class="row">
+      <label>Qtd <input id="qty" type="number" value="1" min="1" max="30"></label>
+      <label>Mod <input id="mod" type="number" value="0"></label>
+    </div>
+    <div class="grid" id="dieButtons"></div>
+    <ol id="log"></ol>
+  </aside>
+
+  <aside id="init" class="panel" hidden>
+    <ol id="order"></ol>
+    <p class="hint">Preencha a iniciativa ao editar um token (toque duas vezes nele).</p>
+  </aside>
+
+  <aside id="gm" class="panel gm" hidden>
+    <label class="file">Enviar mapa <input id="mapFile" type="file" accept="image/*"></label>
+    <label>Tamanho do quadrado (px) <input id="grid" type="number" min="10" max="500"></label>
+    <div class="row">
+      <label>Ajuste X <input id="ox" type="number"></label>
+      <label>Ajuste Y <input id="oy" type="number"></label>
+    </div>
+    <label class="check"><input id="showGrid" type="checkbox"> Mostrar grade</label>
+    <label class="check"><input id="fog" type="checkbox"> Névoa ativada</label>
+    <button id="undoFog">Desfazer última névoa</button>
+    <button id="clearFog">Cobrir tudo de novo</button>
+    <button id="gmLink">Copiar meu link de mestre</button>
+  </aside>
+
+  <dialog id="editor">
+    <form method="dialog">
+      <label>Nome <input name="name" maxlength="40"></label>
+      <div class="row">
+        <label>Cor <input name="color" type="color"></label>
+        <label>Tamanho <select name="size">
+          <option value="0.5">Miúdo</option><option value="1">Médio</option><option value="2">Grande</option>
+          <option value="3">Enorme</option><option value="4">Colossal</option>
+        </select></label>
+      </div>
+      <div class="row">
+        <label>PV <input name="hp" type="number"></label>
+        <label>PV máx. <input name="hp_max" type="number"></label>
+        <label>Iniciativa <input name="init" type="number"></label>
+      </div>
+      <label class="file">Imagem <input name="file" type="file" accept="image/*"></label>
+      <label class="check gm"><input name="hidden" type="checkbox"> Escondido dos jogadores</label>
+      <div class="row">
+        <button value="save">Salvar</button>
+        <button value="delete" class="gm danger">Excluir</button>
+        <button value="cancel">Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+</div>
+
+<div id="toast" hidden></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
